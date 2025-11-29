@@ -1,15 +1,22 @@
 """
-Backend FastAPI + WebSocket + YOLO
-Real-time video object detection (person only)
+Backend FastAPI + WebSocket + YOLO + Gemini LLM
+Real-time video object detection (person only) + AI danger analysis
 """
 
 import io
+import json
+import re
+import base64
 import cv2
 import numpy as np
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from ultralytics import YOLO
 import torch
+from google import genai
+from google.genai import types
+from PIL import Image
 
 # Initialize FastAPI app
 app = FastAPI(title="YOLO Video Detection API")
@@ -31,6 +38,11 @@ model = YOLO("yolo12x.pt")
 device = "cuda" if torch.cuda.is_available() else "cpu"
 model.to(device)
 print(f"Model loaded on: {device}")
+
+# Initialize Gemini API
+GEMINI_API_KEY = "AIzaSyCEI5-yCvWWkre8_G0KsZgjvN3U_rVa8Dc"
+gemini_client = genai.Client(api_key=GEMINI_API_KEY)
+print("Gemini API initialized")
 
 
 def process_frame(jpeg_bytes: bytes) -> bytes:
@@ -113,6 +125,205 @@ async def root():
 async def health():
     """Health check"""
     return {"status": "ok", "gpu": torch.cuda.is_available()}
+
+
+@app.post("/api/analyze_danger")
+async def analyze_danger(file: UploadFile = File(...)):
+    """
+    Analyze video frame/image for danger detection using Gemini LLM.
+    Returns: number of people in danger and video description.
+    """
+    try:
+        # Read image data
+        image_data = await file.read()
+        
+        # Convert bytes to PIL Image
+        nparr = np.frombuffer(image_data, np.uint8)
+        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        
+        if frame is None:
+            raise HTTPException(status_code=400, detail="Invalid image data")
+        
+        # Convert BGR to RGB for PIL
+        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        pil_image = Image.fromarray(frame_rgb)
+        
+        # Prepare prompt for Gemini
+        prompt = """
+        Phân tích hình ảnh này từ video UAV (drone) và trả lời bằng tiếng Việt:
+        
+        1. Đếm số lượng người đang gặp nguy hiểm trong hình ảnh. Nguy hiểm có thể bao gồm:
+           - Người đang ở gần vùng nguy hiểm (lửa, nước, vách đá, v.v.)
+           - Người đang trong tình huống khẩn cấp
+           - Người cần được cứu hộ
+           - Người đang gặp tai nạn
+        
+        2. Mô tả chi tiết về video/hình ảnh này, bao gồm:
+           - Cảnh quan và môi trường
+           - Số lượng người có trong hình
+           - Tình huống hiện tại
+           - Mức độ nguy hiểm
+           - Bất kỳ chi tiết quan trọng nào khác
+        
+        Trả lời theo định dạng JSON:
+        {
+            "so_nguoi_nguy_hiem": <số>,
+            "mo_ta": "<mô tả chi tiết>",
+            "muc_do_nguy_hiem": "<thấp/trung bình/cao>",
+            "chi_tiet": "<các chi tiết bổ sung>"
+        }
+        """
+        
+        # Call Gemini API with image
+        # Convert PIL image to bytes for API
+        img_bytes = io.BytesIO()
+        pil_image.save(img_bytes, format='JPEG')
+        img_bytes.seek(0)
+        img_data = img_bytes.read()
+        img_base64 = base64.b64encode(img_data).decode('utf-8')
+        
+        # Prepare contents - new API format with image
+        # Use Part objects for proper API format
+        contents = [
+            types.Part.from_text(prompt),
+            types.Part.from_inline_data(
+                mime_type="image/jpeg",
+                data=img_data
+            )
+        ]
+        
+        # Call Gemini API
+        response = gemini_client.models.generate_content(
+            model="gemini-2.0-flash-exp",
+            contents=contents
+        )
+        
+        # Extract response text
+        response_text = response.text
+        
+        # Extract JSON from response (in case there's extra text)
+        json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
+        if json_match:
+            result = json.loads(json_match.group())
+        else:
+            # If no JSON found, return raw response
+            result = {
+                "so_nguoi_nguy_hiem": 0,
+                "mo_ta": response_text,
+                "muc_do_nguy_hiem": "không xác định",
+                "chi_tiet": response_text
+            }
+        
+        return JSONResponse(content={
+            "success": True,
+            "data": result,
+            "raw_response": response_text
+        })
+        
+    except Exception as e:
+        print(f"Error analyzing danger: {e}")
+        raise HTTPException(status_code=500, detail=f"Error analyzing image: {str(e)}")
+
+
+@app.post("/api/analyze_danger_base64")
+async def analyze_danger_base64(data: dict):
+    """
+    Analyze video frame from base64 encoded image for danger detection.
+    Body: {"image": "base64_string"}
+    """
+    try:
+        if "image" not in data:
+            raise HTTPException(status_code=400, detail="Missing 'image' field in request body")
+        
+        # Decode base64 image
+        image_base64 = data["image"]
+        if image_base64.startswith("data:image"):
+            # Remove data URL prefix if present
+            image_base64 = image_base64.split(",")[1]
+        
+        image_bytes = base64.b64decode(image_base64)
+        
+        # Convert to PIL Image
+        nparr = np.frombuffer(image_bytes, np.uint8)
+        frame = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        
+        if frame is None:
+            raise HTTPException(status_code=400, detail="Invalid image data")
+        
+        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+        pil_image = Image.fromarray(frame_rgb)
+        
+        # Prepare prompt for Gemini
+        prompt = """
+        Phân tích hình ảnh này từ video UAV (drone) và trả lời bằng tiếng Việt:
+        
+        1. Đếm số lượng người đang gặp nguy hiểm trong hình ảnh. Nguy hiểm có thể bao gồm:
+           - Người đang ở gần vùng nguy hiểm (lửa, nước, vách đá, v.v.)
+           - Người đang trong tình huống khẩn cấp
+           - Người cần được cứu hộ
+           - Người đang gặp tai nạn
+        
+        2. Mô tả chi tiết về video/hình ảnh này, bao gồm:
+           - Cảnh quan và môi trường
+           - Số lượng người có trong hình
+           - Tình huống hiện tại
+           - Mức độ nguy hiểm
+           - Bất kỳ chi tiết quan trọng nào khác
+        
+        Trả lời theo định dạng JSON:
+        {
+            "so_nguoi_nguy_hiem": <số>,
+            "mo_ta": "<mô tả chi tiết>",
+            "muc_do_nguy_hiem": "<thấp/trung bình/cao>",
+            "chi_tiet": "<các chi tiết bổ sung>"
+        }
+        """
+        
+        # Call Gemini API with image
+        # Convert PIL image to bytes for API
+        img_bytes = io.BytesIO()
+        pil_image.save(img_bytes, format='JPEG')
+        img_bytes.seek(0)
+        img_data = img_bytes.read()
+        
+        # Prepare contents - new API format
+        # Use Part objects for proper API format
+        contents = [
+            types.Part.from_text(prompt),
+            types.Part.from_inline_data(
+                mime_type="image/jpeg",
+                data=img_data
+            )
+        ]
+        
+        # Call Gemini API
+        response = gemini_client.models.generate_content(
+            model="gemini-2.0-flash-exp",
+            contents=contents
+        )
+        response_text = response.text
+        
+        # Parse JSON from response
+        json_match = re.search(r'\{.*\}', response_text, re.DOTALL)
+        if json_match:
+            result = json.loads(json_match.group())
+        else:
+            result = {
+                "so_nguoi_nguy_hiem": 0,
+                "mo_ta": response_text,
+                "muc_do_nguy_hiem": "không xác định",
+                "chi_tiet": response_text
+            }
+        
+        return JSONResponse(content={
+            "success": True,
+            "data": result,
+            "raw_response": response_text
+        })
+        
+    except Exception as e:
+        print(f"Error analyzing danger: {e}")
+        raise HTTPException(status_code=500, detail=f"Error analyzing image: {str(e)}")
 
 
 if __name__ == "__main__":
