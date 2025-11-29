@@ -9,8 +9,8 @@ flood_realtime/
 ├── backend/
 │   ├── main.py              # FastAPI server
 │   ├── requirements.txt     # Python dependencies
-│   └── models/
-│       └── yolov12n.pt      # YOLO model (cần download)
+│   └── yolo12x.pt           # Tự động download
+│   
 ├── frontend/
 │   ├── package.json
 │   ├── public/
@@ -92,7 +92,6 @@ Server sẽ chạy tại: `http://localhost:8000`
 
 ```bash
 cd frontend
-npm install
 npm start
 ```
 
@@ -159,7 +158,7 @@ React app sẽ chạy tại: `http://localhost:3000`
 - Cài đặt PyTorch với CUDA: `pip install torch torchvision --index-url https://download.pytorch.org/whl/cu118`
 
 ### "Model not found"
-- Đảm bảo file `yolov12n.pt` nằm trong `backend/models/`
+- Đảm bảo file `yolov12n.pt` nằm trong `backend`
 - Hoặc đổi model path trong `main.py`
 
 ### "WebSocket connection failed"
@@ -173,4 +172,5 @@ React app sẽ chạy tại: `http://localhost:3000`
 ## 📄 License
 
 MIT License
+
 
