@@ -6,4 +6,8 @@ opencv-python==4.8.1.78
 numpy==1.24.3
 torch>=2.0.0
 torchvision>=0.15.0
-
+pydantic-settings==2.0.3
+python-multipart==0.0.6
+pytest==7.4.3
+pytest-asyncio==0.21.1
+httpx==0.25.1
