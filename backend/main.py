@@ -15,7 +15,6 @@ from fastapi.responses import JSONResponse
 from ultralytics import YOLO
 import torch
 from google import genai
-from google.genai import types
 from PIL import Image
 
 # Initialize FastAPI app
@@ -40,7 +39,7 @@ model.to(device)
 print(f"Model loaded on: {device}")
 
 # Initialize Gemini API
-GEMINI_API_KEY = "AIzaSyCEI5-yCvWWkre8_G0KsZgjvN3U_rVa8Dc"
+GEMINI_API_KEY = "your_api_key"
 gemini_client = genai.Client(api_key=GEMINI_API_KEY)
 print("Gemini API initialized")
 
@@ -182,21 +181,41 @@ async def analyze_danger(file: UploadFile = File(...)):
         img_data = img_bytes.read()
         img_base64 = base64.b64encode(img_data).decode('utf-8')
         
-        # Prepare contents - new API format with image
-        # Use Part objects for proper API format
+        # Prepare contents for Gemini API
+        # Simple format: list of parts
         contents = [
-            types.Part.from_text(prompt),
-            types.Part.from_inline_data(
-                mime_type="image/jpeg",
-                data=img_data
-            )
+            {"text": prompt},
+            {
+                "inline_data": {
+                    "mime_type": "image/jpeg",
+                    "data": img_base64
+                }
+            }
         ]
         
         # Call Gemini API
-        response = gemini_client.models.generate_content(
-            model="gemini-2.0-flash-exp",
-            contents=contents
-        )
+        # Try different model names in order
+        response = None
+        model_names = ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
+        last_error = None
+        
+        for model_name in model_names:
+            try:
+                response = gemini_client.models.generate_content(
+                    model=model_name,
+                    contents=contents
+                )
+                print(f"Successfully called Gemini API with {model_name}")
+                break
+            except Exception as e:
+                last_error = e
+                print(f"Failed with {model_name}: {str(e)}")
+                continue
+        
+        if response is None:
+            error_msg = f"Failed to call Gemini API with all model names. Last error: {str(last_error)}"
+            print(error_msg)
+            raise Exception(error_msg)
         
         # Extract response text
         response_text = response.text
@@ -286,21 +305,43 @@ async def analyze_danger_base64(data: dict):
         img_bytes.seek(0)
         img_data = img_bytes.read()
         
-        # Prepare contents - new API format
-        # Use Part objects for proper API format
+        # Prepare contents for Gemini API
+        # Simple format: list of parts
+        img_base64 = base64.b64encode(img_data).decode('utf-8')
         contents = [
-            types.Part.from_text(prompt),
-            types.Part.from_inline_data(
-                mime_type="image/jpeg",
-                data=img_data
-            )
+            {"text": prompt},
+            {
+                "inline_data": {
+                    "mime_type": "image/jpeg",
+                    "data": img_base64
+                }
+            }
         ]
         
         # Call Gemini API
-        response = gemini_client.models.generate_content(
-            model="gemini-2.0-flash-exp",
-            contents=contents
-        )
+        # Try different model names in order
+        response = None
+        model_names = ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-pro"]
+        last_error = None
+        
+        for model_name in model_names:
+            try:
+                response = gemini_client.models.generate_content(
+                    model=model_name,
+                    contents=contents
+                )
+                print(f"Successfully called Gemini API with {model_name}")
+                break
+            except Exception as e:
+                last_error = e
+                print(f"Failed with {model_name}: {str(e)}")
+                continue
+        
+        if response is None:
+            error_msg = f"Failed to call Gemini API with all model names. Last error: {str(last_error)}"
+            print(error_msg)
+            raise Exception(error_msg)
+        
         response_text = response.text
         
         # Parse JSON from response
@@ -329,4 +370,3 @@ async def analyze_danger_base64(data: dict):
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
-
